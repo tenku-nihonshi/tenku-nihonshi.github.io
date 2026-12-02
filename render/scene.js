@@ -21,7 +21,7 @@ export async function createScene(q, renderer) {
   const fogCol = new THREE.Color(q.get('fog')||'#c9d9e6');
   scene.background = fogCol; scene.fog = new THREE.Fog(fogCol, 60, 190);
   const sky = new THREE.Mesh(new THREE.SphereGeometry(400, 32, 16), new THREE.ShaderMaterial({ side:THREE.BackSide, depthWrite:false,
-    uniforms:{ top:{value:new THREE.Color('#5d8fc9')}, hor:{value:fogCol} },
+    uniforms:{ top:{value:new THREE.Color(q.get('skytop')||'#5d8fc9')}, hor:{value:fogCol} },
     vertexShader:'varying vec3 vP; void main(){ vP=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
     fragmentShader:'uniform vec3 top; uniform vec3 hor; varying vec3 vP; void main(){ float h=clamp(normalize(vP).y*2.2,0.,1.); gl_FragColor=vec4(mix(hor,top,pow(h,0.8)),1.); }'}));
   if (q.get('block')!=='1') scene.add(sky);
