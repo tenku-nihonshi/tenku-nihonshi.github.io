@@ -34,7 +34,7 @@ export async function createScene(q, renderer) {
   geo.setAttribute('hgt', new THREE.BufferAttribute(hAttr,1));
   geo.computeVertexNormals();
   
-  const tex = await new THREE.TextureLoader().loadAsync(SET+(q.get('tex')||'tex')+'.jpg');
+  const tex = await new THREE.TextureLoader().loadAsync(SET+(q.get('tex')||'tex')+'.jpg'+(q.get('tv')?'?v='+q.get('tv'):''));
   let tex2 = tex; try { tex2 = await new THREE.TextureLoader().loadAsync(SET+'tex2.jpg'); tex2.colorSpace = THREE.SRGBColorSpace; } catch(e) {}
   tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
   
@@ -110,7 +110,7 @@ export async function createScene(q, renderer) {
     const opos = og.attributes.position, oh = new Float32Array(opos.count);
     for (let i=0;i<opos.count;i++){ oh[i]=od[i]; opos.setY(i, yOf(od[i]) - 0.03); }
     og.setAttribute('hgt', new THREE.BufferAttribute(oh,1)); og.computeVertexNormals();
-    const otex = await new THREE.TextureLoader().loadAsync(SET+(q.get('otex')||'outer')+'.jpg'); otex.colorSpace = THREE.SRGBColorSpace; otex.anisotropy = 8;
+    const otex = await new THREE.TextureLoader().loadAsync(SET+(q.get('otex')||'outer')+'.jpg'+(q.get('tv')?'?v='+q.get('tv'):'')); otex.colorSpace = THREE.SRGBColorSpace; otex.anisotropy = 8;
     const omat = new THREE.ShaderMaterial({ uniforms: Object.assign({}, mat.uniforms, { tex:{value:otex}, outerMode:{value:1} }),
       vertexShader: mat.vertexShader, fragmentShader: mat.fragmentShader, polygonOffset:true, polygonOffsetFactor:2, polygonOffsetUnits:2 });
     const om = new THREE.Mesh(og, omat); om.renderOrder = -1; scene.add(om);
