@@ -40,10 +40,10 @@ export async function createScene(q, renderer) {
   
   const mat = new THREE.ShaderMaterial({
     uniforms:{ tex:{value:tex}, tex2:{value:tex2}, wipe:{value:+(q.get('wipe')||-1)}, mono:{value:0}, level:{value:level}, sun:{value:new THREE.Vector3(-0.5,0.8,0.35).normalize()},
-               fogColor:{value:fogCol}, fogNear:{value:60}, fogFar:{value:190}, sat:{value:+(q.get('sat')||1.35)}, fogDesat:{value:+(q.get('fogdesat')||0.6)}, lightK:{value:+(q.get('lightk')||0.6)}, time:{value:0}, exagU:{value:exag}, hypso:{value:+(q.get('hypso')||0)}, outerMode:{value:0}, edgeOn:{value: meta.outer ? 0 : 1} },
+               fogColor:{value:fogCol}, fogNear:{value:60}, fogFar:{value:190}, sat:{value:+(q.get('sat')||1.35)}, fogDesat:{value:+(q.get('fogdesat')||0.6)}, seaMute:{value:+(q.get('seamute')||0)}, lightK:{value:+(q.get('lightk')||0.6)}, time:{value:0}, exagU:{value:exag}, hypso:{value:+(q.get('hypso')||0)}, outerMode:{value:0}, edgeOn:{value: meta.outer ? 0 : 1} },
     vertexShader:`attribute float hgt; varying float vH; varying vec2 vUv; varying vec3 vN; varying float vDist; varying vec3 vWP;
       void main(){ vH=hgt; vUv=uv; vN=normalize(normalMatrix*normal); vWP=(modelMatrix*vec4(position,1.)).xyz; vec4 mv=modelViewMatrix*vec4(position,1.); vDist=-mv.z; gl_Position=projectionMatrix*mv; }`,
-    fragmentShader:`uniform sampler2D tex; uniform sampler2D tex2; uniform float wipe; uniform float mono; uniform float level; uniform vec3 sun; uniform vec3 fogColor; uniform float fogNear; uniform float fogFar; uniform float sat; uniform float time; uniform float exagU; uniform float hypso; uniform float fogDesat; uniform float lightK; uniform float outerMode; uniform float edgeOn; uniform sampler2D shadowMap; uniform mat4 shadowMat; uniform float useShadow;
+    fragmentShader:`uniform sampler2D tex; uniform sampler2D tex2; uniform float wipe; uniform float mono; uniform float level; uniform vec3 sun; uniform vec3 fogColor; uniform float fogNear; uniform float fogFar; uniform float sat; uniform float time; uniform float exagU; uniform float hypso; uniform float fogDesat; uniform float seaMute; uniform float lightK; uniform float outerMode; uniform float edgeOn; uniform sampler2D shadowMap; uniform mat4 shadowMat; uniform float useShadow;
       varying float vH; varying vec2 vUv; varying vec3 vN; varying float vDist; varying vec3 vWP;
       float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
       float vnoise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
@@ -83,6 +83,7 @@ export async function createScene(q, renderer) {
           float shore = sea ? 0. : 1. - smoothstep(0., 0.25, level - vH);
           float foam = smoothstep(0.62, 0.8, fbm(vWP.xz*14. + time*0.6)) * shore;
           c = mix(c, vec3(0.97), foam*0.85);
+          if (sea) c = mix(c, vec3(0.40,0.50,0.58), seaMute);
         } else if (vH < level + 0.8) { c = mix(c, vec3(1.0), 0.35); } else if (level > -100.) { c *= 0.88; }          // 岸を白く
         if (hypso > 0.01 && !sea && vH >= level) {                            // 標高を色で見せる(低い=緑青 → 高い=橙・赤)
           float h = clamp(vH / 30., 0., 1.);
