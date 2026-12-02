@@ -28,7 +28,7 @@ const msg = t => { document.getElementById('msg').textContent = t; };
 try {
   const THREE = await import('three');
   const { Muxer, ArrayBufferTarget } = await import('mp4-muxer');
-  const { createScene } = await import('./scene.js');
+  const { createScene } = await import('./scene.js?v=' + (new URLSearchParams(location.search).get('v') || '1'));
   const P = new URLSearchParams(location.search);
   const jobs = await (await fetch(P.get('jobs') || 'jobs.json')).json();
   const sel = document.getElementById('job');
