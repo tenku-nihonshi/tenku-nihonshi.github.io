@@ -4,11 +4,13 @@ export async function createScene(q, renderer) {
   
   const W = +(q.get('w')||1280), H = +(q.get('h')||720), SS = +(q.get('ss')||2);
   const SET = q.get('set') ? 'sets/'+q.get('set')+'/' : '';
-  const loadBin = async (name) => { const t = await (await fetch(SET+name+'.gz.txt')).text(); const b = Uint8Array.from(atob(t), c => c.charCodeAt(0));
+  const loadBin = async (name) => { const t = await (await fetch(SET+name+'.gz.txt'+(q.get('tv')?'?v='+q.get('tv'):''))).text(); const b = Uint8Array.from(atob(t), c => c.charCodeAt(0));
     return await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(); };
   const meta = await (await fetch(SET+'meta.json')).json();
   const buf = await loadBin('dem');
   const dem = new Float32Array(buf);
+  const RECON = q.get('recon');                       // 昔の城と町の再現(地形の削り・盛り+建物の形)
+  if (RECON) { try { const dd = new Float32Array(await loadBin(RECON+'_dd')); for (let i=0;i<dem.length;i++) dem[i] += dd[i]; } catch(e) {} }
   const gw = meta.gw, gh = meta.gh;
   const sizeX = 100, sizeZ = sizeX * gh / gw;        // 東西100、南北はそれに合わせる
   const exag = +(q.get('exag')||0.06);                // 1m あたりの高さ(見た目用に強調)
@@ -40,10 +42,10 @@ export async function createScene(q, renderer) {
   
   const mat = new THREE.ShaderMaterial({
     uniforms:{ tex:{value:tex}, tex2:{value:tex2}, wipe:{value:+(q.get('wipe')||-1)}, mono:{value:0}, level:{value:level}, sun:{value:new THREE.Vector3(-0.5,0.8,0.35).normalize()},
-               fogColor:{value:fogCol}, fogNear:{value:60}, fogFar:{value:190}, sat:{value:+(q.get('sat')||1.35)}, fogDesat:{value:+(q.get('fogdesat')||0.6)}, seaMute:{value:+(q.get('seamute')||0)}, lightK:{value:+(q.get('lightk')||0.6)}, time:{value:0}, exagU:{value:exag}, hypso:{value:+(q.get('hypso')||0)}, outerMode:{value:0}, edgeOn:{value: meta.outer ? 0 : 1} },
+               fogColor:{value:fogCol}, fogNear:{value:60}, fogFar:{value:190}, sat:{value:+(q.get('sat')||1.35)}, fogDesat:{value:+(q.get('fogdesat')||0.6)}, seaMute:{value:+(q.get('seamute')||0)}, lightK:{value:+(q.get('lightk')||0.6)}, time:{value:0}, exagU:{value:exag}, hypso:{value:+(q.get('hypso')||0)}, grade:{value:+(q.get('grade')||0)}, outerMode:{value:0}, edgeOn:{value: meta.outer ? 0 : 1} },
     vertexShader:`attribute float hgt; varying float vH; varying vec2 vUv; varying vec3 vN; varying float vDist; varying vec3 vWP;
       void main(){ vH=hgt; vUv=uv; vN=normalize(normalMatrix*normal); vWP=(modelMatrix*vec4(position,1.)).xyz; vec4 mv=modelViewMatrix*vec4(position,1.); vDist=-mv.z; gl_Position=projectionMatrix*mv; }`,
-    fragmentShader:`uniform sampler2D tex; uniform sampler2D tex2; uniform float wipe; uniform float mono; uniform float level; uniform vec3 sun; uniform vec3 fogColor; uniform float fogNear; uniform float fogFar; uniform float sat; uniform float time; uniform float exagU; uniform float hypso; uniform float fogDesat; uniform float seaMute; uniform float lightK; uniform float outerMode; uniform float edgeOn; uniform sampler2D shadowMap; uniform mat4 shadowMat; uniform float useShadow;
+    fragmentShader:`uniform sampler2D tex; uniform sampler2D tex2; uniform float wipe; uniform float mono; uniform float level; uniform vec3 sun; uniform vec3 fogColor; uniform float fogNear; uniform float fogFar; uniform float sat; uniform float time; uniform float exagU; uniform float hypso; uniform float fogDesat; uniform float seaMute; uniform float lightK; uniform float outerMode; uniform float edgeOn; uniform float grade; uniform sampler2D shadowMap; uniform mat4 shadowMat; uniform float useShadow;
       varying float vH; varying vec2 vUv; varying vec3 vN; varying float vDist; varying vec3 vWP;
       float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
       float vnoise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
@@ -63,6 +65,7 @@ export async function createScene(q, renderer) {
         c = pow(c, vec3(0.92))*1.08; c = (c-0.5)*1.18+0.5;
         vec3 n = normalize(vN); float lam = clamp(dot(n, normalize(vec3(-0.4,0.85,0.3))),0.,1.);
         c *= (1.15 - lightK) + lightK*lam;
+        if (grade > 0.) c *= mix(vec3(1.), mix(vec3(0.88,0.93,1.04), vec3(1.07,1.0,0.88), lam), grade);   // 日なたは暖かく、かげは青く
         if (useShadow > 0.5) { vec4 ls = shadowMat*vec4(vWP,1.); vec3 sc = ls.xyz/ls.w*0.5+0.5; float sh=0.;
           for(int i=-1;i<=1;i++) for(int j=-1;j<=1;j++){ float d=texture2D(shadowMap, sc.xy+vec2(i,j)/4096.).r; sh += (sc.z-0.0004 > d) ? 1. : 0.; }
           c *= 1. - 0.5*sh/9.; }
@@ -109,7 +112,8 @@ export async function createScene(q, renderer) {
     const od = new Float32Array(await loadBin('outer')); const ogw = meta.outer.gw, ogh = meta.outer.gh;
     const og = new THREE.PlaneGeometry(oW, oH, ogw-1, ogh-1); og.rotateX(-Math.PI/2); og.translate(cx, -0.03, ztop + oH/2);
     const opos = og.attributes.position, oh = new Float32Array(opos.count);
-    for (let i=0;i<opos.count;i++){ oh[i]=od[i]; opos.setY(i, yOf(od[i]) - 0.03); }
+    for (let i=0;i<opos.count;i++){ if (RECON && od[i] < -40) od[i] = 0.3; oh[i]=od[i]; const ox=opos.getX(i), oz=opos.getZ(i); const under = RECON && Math.abs(ox) < sizeX/2-0.4 && Math.abs(oz) < sizeZ/2-0.4;
+      opos.setY(i, yOf(od[i]) - (under ? 3 : 0.03)); }
     og.setAttribute('hgt', new THREE.BufferAttribute(oh,1)); og.computeVertexNormals();
     const otex = await new THREE.TextureLoader().loadAsync(SET+(q.get('otex')||'outer')+'.jpg'+(q.get('tv')?'?v='+q.get('tv'):'')); otex.colorSpace = THREE.SRGBColorSpace; otex.anisotropy = 8;
     const omat = new THREE.ShaderMaterial({ uniforms: Object.assign({}, mat.uniforms, { tex:{value:otex}, outerMode:{value:1} }),
@@ -219,15 +223,69 @@ export async function createScene(q, renderer) {
     shadowScene.add(new THREE.Mesh(bg, new THREE.ShaderMaterial({ uniforms:{grow:growU, realU}, vertexShader: vtx, fragmentShader:'void main(){ gl_FragColor=vec4(1.); }' })));
     mat.uniforms.useShadow.value = 1;
   }
+  if (RECON) {
+    // 再現の形: 頂点 = x, z, 足元の標高, 足元からの高さ, 色(直線), 種類(0ふつう 1水 2石垣 3金)
+    const [lon0,lat0,lon1,lat1] = meta.bbox;
+    const real = sizeX / ((lon1-lon0) * 111320 * Math.cos((lat0+lat1)/2*Math.PI/180));
+    const V = new Float32Array(await loadBin(RECON+'_mesh')), I = new Uint32Array(await loadBin(RECON+'_idx'));
+    const n = V.length/8, P = new Float32Array(n*3), G = new Float32Array(n), A = new Float32Array(n), Cc = new Float32Array(n*3), K = new Float32Array(n);
+    for (let i=0;i<n;i++){ P[i*3]=V[i*8]; P[i*3+2]=V[i*8+1]; G[i]=V[i*8+2]; A[i]=V[i*8+3]; Cc[i*3]=V[i*8+4]; Cc[i*3+1]=V[i*8+5]; Cc[i*3+2]=V[i*8+6]; K[i]=V[i*8+7]; }
+    const rg = new THREE.BufferGeometry();
+    rg.setAttribute('position', new THREE.BufferAttribute(P,3)); rg.setIndex(new THREE.BufferAttribute(I,1));
+    rg.setAttribute('gnd', new THREE.BufferAttribute(G,1)); rg.setAttribute('agl', new THREE.BufferAttribute(A,1));
+    rg.setAttribute('col', new THREE.BufferAttribute(Cc,3)); rg.setAttribute('kind', new THREE.BufferAttribute(K,1));
+    const ru = { exagU:{value:exag}, hcU:{value:HC}, realU:{value: real*(+(q.get('pscale')||1))}, grow:{value:1} };
+    const rvtx = `uniform float exagU; uniform float hcU; uniform float realU; uniform float grow; attribute float gnd; attribute float agl; attribute vec3 col; attribute float kind;
+      varying vec3 vWP; varying float vDist; varying vec3 vCol; varying float vKind; varying float vAgl;
+      void main(){ float h = gnd <= hcU ? max(gnd,-2.) : hcU + (gnd-hcU)*0.25; vec3 p = position; p.y = h*exagU + agl*realU*grow;
+        vCol=col; vKind=kind; vAgl=agl; vWP=(modelMatrix*vec4(p,1.)).xyz; vec4 mv=modelViewMatrix*vec4(p,1.); vDist=-mv.z; gl_Position=projectionMatrix*mv; }`;
+    const rmat = new THREE.ShaderMaterial({ side:THREE.DoubleSide, uniforms: Object.assign({}, ru, { fogColor:mat.uniforms.fogColor, fogNear:mat.uniforms.fogNear, fogFar:mat.uniforms.fogFar, fogDesat:mat.uniforms.fogDesat,
+        shadowMap:mat.uniforms.shadowMap, shadowMat:mat.uniforms.shadowMat, sunB:{value:SUN}, time:mat.uniforms.time }),
+      vertexShader: rvtx,
+      fragmentShader:`uniform vec3 fogColor; uniform float fogNear; uniform float fogFar; uniform float fogDesat; uniform sampler2D shadowMap; uniform mat4 shadowMat; uniform vec3 sunB; uniform float time;
+        varying vec3 vWP; varying float vDist; varying vec3 vCol; varying float vKind; varying float vAgl;
+        float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
+        float shadowAt(vec3 wp){ vec4 l = shadowMat*vec4(wp,1.); vec3 c = l.xyz/l.w*0.5+0.5; float s=0.;
+          for(int i=-1;i<=1;i++) for(int j=-1;j<=1;j++){ float d=texture2D(shadowMap, c.xy+vec2(i,j)/4096.).r; s += (c.z-0.0005 > d) ? 1. : 0.; } return s/9.; }
+        void main(){
+          vec3 n = normalize(cross(dFdx(vWP), dFdy(vWP))); if (!gl_FrontFacing) n = -n; if (n.y < -0.2) n = -n;
+          float sh = shadowAt(vWP + n*0.015);
+          float lam = max(dot(n, sunB), 0.) * (1. - 0.65*sh);
+          vec3 base = vCol;
+          if (vKind > 1.5 && vKind < 2.5) {        // 石垣: 石の積み目を少しだけ
+            float row = floor(vWP.y*70.); vec2 g = vec2((vWP.x + vWP.z)*42. + row*0.5, vWP.y*70.);   // 約1.3m の石(段ごとにずらす)
+            float r = hash(floor(g)); base *= 0.8 + 0.34*r;
+            float e = min(fract(g.x), fract(g.y)); base *= mix(0.68, 1., smoothstep(0.03, 0.14, e)); }
+          if (vKind < 0.5 && n.y > 0.35 && n.y < 0.97) {   // 瓦の筋(斜面に沿う溝)。近いときだけ
+            vec2 dir = normalize(vec2(-n.z, n.x)); float t = dot(vWP.xz, dir)*190.;
+            float k = 1. - smoothstep(3., 9., vDist);
+            base *= mix(1., 0.8 + 0.2*smoothstep(0.15, 0.45, abs(fract(t)-0.5)*2.), k); }
+          vec3 c = base * (vec3(0.52,0.56,0.64) + vec3(0.72,0.66,0.56)*lam) + vec3(0.03,0.04,0.06)*(1.-n.y);
+          if (vKind > 2.5) { vec3 V = normalize(cameraPosition - vWP); float sp = pow(max(dot(reflect(-sunB, n), V), 0.), 18.); c += vec3(1.,0.85,0.45)*sp*0.8 + base*0.25; }
+          if (vKind > 0.5 && vKind < 1.5) {          // 水面: 空の映り込み+さざ波のきらめき
+            vec3 V = normalize(cameraPosition - vWP); vec2 q2 = vWP.xz*3. + vec2(time*0.2, time*0.13);
+            vec3 nw = normalize(vec3(sin(q2.x*1.7+q2.y)*0.06, 1., cos(q2.y*2.1-q2.x*0.7)*0.06));
+            float fr = pow(1. - max(dot(nw, V), 0.), 4.);
+            c = mix(vec3(0.07,0.15,0.20), fogColor*0.95, 0.12 + 0.75*fr) + vec3(1.,0.95,0.85)*pow(max(dot(reflect(-sunB, nw), V), 0.), 120.)*0.8; }
+          float f = 1. - exp(-max(vDist - fogNear*0.5, 0.) / fogFar);
+          float gl = dot(c, vec3(.299,.587,.114)); c = mix(c, vec3(gl), f*fogDesat);
+          gl_FragColor = vec4(mix(c, fogColor, min(f, 0.93)), 1.);
+          #include <colorspace_fragment>
+        }`});
+    scene.add(new THREE.Mesh(rg, rmat));
+    if (!shadowScene) shadowScene = new THREE.Scene();
+    shadowScene.add(new THREE.Mesh(rg, new THREE.ShaderMaterial({ side:THREE.DoubleSide, uniforms: ru, vertexShader: rvtx, fragmentShader:'void main(){ gl_FragColor=vec4(1.); }' })));
+    mat.uniforms.useShadow.value = 1;
+  }
   // 輪郭線:奥行きの急な変化(建物の角・崖)に細い線を引く
   const DW = renderer.domElement.width, DH = renderer.domElement.height;
   const mainRT = new THREE.WebGLRenderTarget(DW, DH, { depthTexture: new THREE.DepthTexture(DW, DH), depthBuffer: true });
   mainRT.texture.colorSpace = THREE.SRGBColorSpace;
   const outline = +(q.get('outline')|| (q.get('bldg')==='1' ? 0.55 : 0));
   const post = new THREE.Mesh(new THREE.PlaneGeometry(2,2), new THREE.ShaderMaterial({ depthTest:false, depthWrite:false,
-    uniforms:{ col:{value:mainRT.texture}, dep:{value:mainRT.depthTexture}, px:{value:new THREE.Vector2(1.5/DW, 1.5/DH)}, amt:{value:outline}, cn:{value:0.5}, cf:{value:600} },
+    uniforms:{ col:{value:mainRT.texture}, dep:{value:mainRT.depthTexture}, px:{value:new THREE.Vector2(1.5/DW, 1.5/DH)}, amt:{value:outline}, cn:{value:0.5}, cf:{value:600}, grade:{value:+(q.get('grade')||0)} },
     vertexShader:'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }',
-    fragmentShader:`uniform sampler2D col; uniform sampler2D dep; uniform vec2 px; uniform float amt; uniform float cn; uniform float cf; varying vec2 vUv;
+    fragmentShader:`uniform sampler2D col; uniform sampler2D dep; uniform vec2 px; uniform float amt; uniform float cn; uniform float cf; uniform float grade; varying vec2 vUv;
       float lz(vec2 uv){ float d = texture2D(dep, uv).r; return cn*cf/(cf - d*(cf-cn)); }
       void main(){ vec4 c = texture2D(col, vUv);
         if (amt > 0.) { float z0=lz(vUv), zl=lz(vUv-vec2(px.x,0.)), zr=lz(vUv+vec2(px.x,0.)), zu=lz(vUv+vec2(0.,px.y)), zd=lz(vUv-vec2(0.,px.y));
@@ -235,6 +293,7 @@ export async function createScene(q, renderer) {
           float e = smoothstep(0.004, 0.012, lap) * (1. - smoothstep(70., 120., z0));
           c.rgb = mix(c.rgb, c.rgb*0.45, e*amt); }
         vec2 vv = (vUv - 0.5) * vec2(1.0, 0.75); c.rgb *= 1. - 0.28*smoothstep(0.25, 0.75, length(vv));   // 周りを少し暗く(目線を真ん中へ)
+        if (grade > 0.) { vec3 g3 = c.rgb; float l = dot(g3, vec3(.299,.587,.114)); g3 = mix(vec3(l), g3, 1. + 0.12*grade); g3 = mix(g3, g3*g3*(3.-2.*g3), 0.35*grade); c.rgb = g3; }
         gl_FragColor = c; }`}));
   const postScene = new THREE.Scene(); postScene.add(post); const postCam = new THREE.OrthographicCamera(-1,1,1,-1,0,1);
   const draw = () => {
