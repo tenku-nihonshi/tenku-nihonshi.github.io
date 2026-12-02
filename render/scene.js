@@ -34,16 +34,16 @@ export async function createScene(q, renderer) {
   geo.setAttribute('hgt', new THREE.BufferAttribute(hAttr,1));
   geo.computeVertexNormals();
   
-  const tex = await new THREE.TextureLoader().loadAsync(SET+'tex.jpg');
+  const tex = await new THREE.TextureLoader().loadAsync(SET+(q.get('tex')||'tex')+'.jpg');
   let tex2 = tex; try { tex2 = await new THREE.TextureLoader().loadAsync(SET+'tex2.jpg'); tex2.colorSpace = THREE.SRGBColorSpace; } catch(e) {}
   tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
   
   const mat = new THREE.ShaderMaterial({
     uniforms:{ tex:{value:tex}, tex2:{value:tex2}, wipe:{value:+(q.get('wipe')||-1)}, mono:{value:0}, level:{value:level}, sun:{value:new THREE.Vector3(-0.5,0.8,0.35).normalize()},
-               fogColor:{value:fogCol}, fogNear:{value:60}, fogFar:{value:190}, sat:{value:+(q.get('sat')||1.35)}, time:{value:0}, exagU:{value:exag}, hypso:{value:+(q.get('hypso')||0)}, outerMode:{value:0}, edgeOn:{value: meta.outer ? 0 : 1} },
+               fogColor:{value:fogCol}, fogNear:{value:60}, fogFar:{value:190}, sat:{value:+(q.get('sat')||1.35)}, fogDesat:{value:+(q.get('fogdesat')||0.6)}, lightK:{value:+(q.get('lightk')||0.6)}, time:{value:0}, exagU:{value:exag}, hypso:{value:+(q.get('hypso')||0)}, outerMode:{value:0}, edgeOn:{value: meta.outer ? 0 : 1} },
     vertexShader:`attribute float hgt; varying float vH; varying vec2 vUv; varying vec3 vN; varying float vDist; varying vec3 vWP;
       void main(){ vH=hgt; vUv=uv; vN=normalize(normalMatrix*normal); vWP=(modelMatrix*vec4(position,1.)).xyz; vec4 mv=modelViewMatrix*vec4(position,1.); vDist=-mv.z; gl_Position=projectionMatrix*mv; }`,
-    fragmentShader:`uniform sampler2D tex; uniform sampler2D tex2; uniform float wipe; uniform float mono; uniform float level; uniform vec3 sun; uniform vec3 fogColor; uniform float fogNear; uniform float fogFar; uniform float sat; uniform float time; uniform float exagU; uniform float hypso; uniform float outerMode; uniform float edgeOn; uniform sampler2D shadowMap; uniform mat4 shadowMat; uniform float useShadow;
+    fragmentShader:`uniform sampler2D tex; uniform sampler2D tex2; uniform float wipe; uniform float mono; uniform float level; uniform vec3 sun; uniform vec3 fogColor; uniform float fogNear; uniform float fogFar; uniform float sat; uniform float time; uniform float exagU; uniform float hypso; uniform float fogDesat; uniform float lightK; uniform float outerMode; uniform float edgeOn; uniform sampler2D shadowMap; uniform mat4 shadowMat; uniform float useShadow;
       varying float vH; varying vec2 vUv; varying vec3 vN; varying float vDist; varying vec3 vWP;
       float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
       float vnoise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
@@ -62,7 +62,7 @@ export async function createScene(q, renderer) {
         float l = dot(c, vec3(.299,.587,.114)); c = max(mix(vec3(l), c, sat), 0.);      // 色を少し鮮やかに
         c = pow(c, vec3(0.92))*1.08; c = (c-0.5)*1.18+0.5;
         vec3 n = normalize(vN); float lam = clamp(dot(n, normalize(vec3(-0.4,0.85,0.3))),0.,1.);
-        c *= 0.55 + 0.6*lam;
+        c *= (1.15 - lightK) + lightK*lam;
         if (useShadow > 0.5) { vec4 ls = shadowMat*vec4(vWP,1.); vec3 sc = ls.xyz/ls.w*0.5+0.5; float sh=0.;
           for(int i=-1;i<=1;i++) for(int j=-1;j<=1;j++){ float d=texture2D(shadowMap, sc.xy+vec2(i,j)/4096.).r; sh += (sc.z-0.0004 > d) ? 1. : 0.; }
           c *= 1. - 0.5*sh/9.; }
@@ -93,7 +93,7 @@ export async function createScene(q, renderer) {
         float f = 1. - exp(-max(vDist - fogNear*0.5, 0.) / fogFar);            // 遠くほど空気でかすむ
         float e = min(min(vUv.x, 1.-vUv.x), min(vUv.y, 1.-vUv.y));
         float ef = (outerMode > 0.5 || edgeOn > 0.5) ? 1. - smoothstep(0.0, 0.07, e) : 0.;
-        float gl = dot(c, vec3(.299,.587,.114)); c = mix(c, vec3(gl), f*0.6);   // 遠くは色も薄く
+        float gl = dot(c, vec3(.299,.587,.114)); c = mix(c, vec3(gl), f*fogDesat);   // 遠くは色も薄く
         gl_FragColor = vec4(mix(c, fogColor, max(min(f, 0.93), ef)), 1.);
         #include <colorspace_fragment>
       }`
@@ -110,7 +110,7 @@ export async function createScene(q, renderer) {
     const opos = og.attributes.position, oh = new Float32Array(opos.count);
     for (let i=0;i<opos.count;i++){ oh[i]=od[i]; opos.setY(i, yOf(od[i]) - 0.03); }
     og.setAttribute('hgt', new THREE.BufferAttribute(oh,1)); og.computeVertexNormals();
-    const otex = await new THREE.TextureLoader().loadAsync(SET+'outer.jpg'); otex.colorSpace = THREE.SRGBColorSpace; otex.anisotropy = 8;
+    const otex = await new THREE.TextureLoader().loadAsync(SET+(q.get('otex')||'outer')+'.jpg'); otex.colorSpace = THREE.SRGBColorSpace; otex.anisotropy = 8;
     const omat = new THREE.ShaderMaterial({ uniforms: Object.assign({}, mat.uniforms, { tex:{value:otex}, outerMode:{value:1} }),
       vertexShader: mat.vertexShader, fragmentShader: mat.fragmentShader, polygonOffset:true, polygonOffsetFactor:2, polygonOffsetUnits:2 });
     const om = new THREE.Mesh(og, omat); om.renderOrder = -1; scene.add(om);
@@ -209,7 +209,7 @@ export async function createScene(q, renderer) {
           c *= mix(0.62, 1., smoothstep(0., 9., vAgl));                         // 足元を暗く(接地感)
           if (vElev < level) { float d = clamp((level-vElev)/12.,0.,1.); c = mix(c, mix(vec3(0.08,0.6,0.92), vec3(0.0,0.27,0.65), d), 0.78); }
           float f = 1. - exp(-max(vDist - fogNear*0.5, 0.) / fogFar);
-          float gl = dot(c, vec3(.299,.587,.114)); c = mix(c, vec3(gl), f*0.6);
+          float gl = dot(c, vec3(.299,.587,.114)); c = mix(c, vec3(gl), f*fogDesat);
           gl_FragColor = vec4(mix(c, fogColor, min(f, 0.93)), 1.);
           #include <colorspace_fragment>
         }`});
