@@ -12,6 +12,10 @@ export async function createScene(q, renderer) {
   const RECON = q.get('recon');                       // 昔の城と町の再現(地形の削り・盛り+建物の形)
   if (RECON) { try { const dd = new Float32Array(await loadBin(RECON+'_dd')); for (let i=0;i<dem.length;i++) dem[i] += dd[i]; } catch(e) {} }
   const gw = meta.gw, gh = meta.gh;
+  const ADD = q.get('add');                            // 足す地形(例: 富士山)。raise で 0〜1 倍に育てる
+  const addIn = ADD ? new Float32Array(await loadBin(ADD)) : null;
+  let raise = ADD ? +(q.get('raise')||1) : 0;
+  const comb = (b, a) => { if (b >= -40) return b + a; const u = Math.min(Math.max(a/30, 0), 1), k = u*u*(3-2*u); return b + (a - b)*k; };   // 海の底もなめらかに持ち上がる
   const sizeX = 100, sizeZ = sizeX * gh / gw;        // 東西100、南北はそれに合わせる
   const exag = +(q.get('exag')||0.06);                // 1m あたりの高さ(見た目用に強調)
   const level = +(q.get('level')||-999);
@@ -32,8 +36,10 @@ export async function createScene(q, renderer) {
   geo.rotateX(-Math.PI/2);
   const pos = geo.attributes.position;
   const hAttr = new Float32Array(pos.count);
-  for (let i=0;i<pos.count;i++){ const hh = dem[i]; hAttr[i]=hh; pos.setY(i, yOf(hh)); }
+  const aAttr = new Float32Array(pos.count);
+  for (let i=0;i<pos.count;i++){ const a = addIn ? addIn[i]*raise : 0; const hh = addIn ? comb(dem[i], a) : dem[i]; hAttr[i]=hh; aAttr[i]=a; pos.setY(i, yOf(hh)); }
   geo.setAttribute('hgt', new THREE.BufferAttribute(hAttr,1));
+  geo.setAttribute('addh', new THREE.BufferAttribute(aAttr,1));
   geo.computeVertexNormals();
   
   const tex = await new THREE.TextureLoader().loadAsync(SET+(q.get('tex')||'tex')+'.jpg'+(q.get('tv')?'?v='+q.get('tv'):''));
@@ -41,15 +47,16 @@ export async function createScene(q, renderer) {
   tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
   
   const mat = new THREE.ShaderMaterial({
-    uniforms:{ tex:{value:tex}, tex2:{value:tex2}, wipe:{value:+(q.get('wipe')||-1)}, mono:{value:0}, level:{value:level}, sun:{value:new THREE.Vector3(-0.5,0.8,0.35).normalize()},
+    uniforms:{ snow:{value:+(q.get('snow')||99999)}, tex:{value:tex}, tex2:{value:tex2}, wipe:{value:+(q.get('wipe')||-1)}, mono:{value:0}, level:{value:level}, sun:{value:new THREE.Vector3(-0.5,0.8,0.35).normalize()},
                fogColor:{value:fogCol}, fogNear:{value:60}, fogFar:{value:190}, sat:{value:+(q.get('sat')||1.35)}, fogDesat:{value:+(q.get('fogdesat')||0.6)}, seaMute:{value:+(q.get('seamute')||0)}, lightK:{value:+(q.get('lightk')||0.6)}, time:{value:0}, exagU:{value:exag}, hypso:{value:+(q.get('hypso')||0)}, grade:{value:+(q.get('grade')||0)}, outerMode:{value:0}, edgeOn:{value: meta.outer ? 0 : 1} },
-    vertexShader:`attribute float hgt; varying float vH; varying vec2 vUv; varying vec3 vN; varying float vDist; varying vec3 vWP;
-      void main(){ vH=hgt; vUv=uv; vN=normalize(normalMatrix*normal); vWP=(modelMatrix*vec4(position,1.)).xyz; vec4 mv=modelViewMatrix*vec4(position,1.); vDist=-mv.z; gl_Position=projectionMatrix*mv; }`,
-    fragmentShader:`uniform sampler2D tex; uniform sampler2D tex2; uniform float wipe; uniform float mono; uniform float level; uniform vec3 sun; uniform vec3 fogColor; uniform float fogNear; uniform float fogFar; uniform float sat; uniform float time; uniform float exagU; uniform float hypso; uniform float fogDesat; uniform float seaMute; uniform float lightK; uniform float outerMode; uniform float edgeOn; uniform float grade; uniform sampler2D shadowMap; uniform mat4 shadowMat; uniform float useShadow;
-      varying float vH; varying vec2 vUv; varying vec3 vN; varying float vDist; varying vec3 vWP;
+    vertexShader:`attribute float hgt; attribute float addh; varying float vAdd; varying float vH; varying vec2 vUv; varying vec3 vN; varying float vDist; varying vec3 vWP;
+      void main(){ vH=hgt; vAdd=addh; vUv=uv; vN=normalize(normalMatrix*normal); vWP=(modelMatrix*vec4(position,1.)).xyz; vec4 mv=modelViewMatrix*vec4(position,1.); vDist=-mv.z; gl_Position=projectionMatrix*mv; }`,
+    fragmentShader:`uniform sampler2D tex; uniform sampler2D tex2; uniform float wipe; uniform float mono; uniform float level; uniform vec3 sun; uniform vec3 fogColor; uniform float fogNear; uniform float fogFar; uniform float sat; uniform float time; uniform float exagU; uniform float hypso; uniform float fogDesat; uniform float seaMute; uniform float lightK; uniform float outerMode; uniform float edgeOn; uniform float grade; uniform sampler2D shadowMap; uniform mat4 shadowMat; uniform float useShadow; uniform float snow;
+      varying float vAdd; varying float vH; varying vec2 vUv; varying vec3 vN; varying float vDist; varying vec3 vWP;
       float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
       float vnoise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
         return mix(mix(hash(i),hash(i+vec2(1,0)),f.x), mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x), f.y); }
+      float lamM0(vec3 n){ return clamp(dot(n, normalize(vec3(-0.55,0.62,0.45))),0.,1.); }
       float fbm(vec2 p){ float a=.5, s=0.; for(int k=0;k<4;k++){ s+=a*vnoise(p); p*=2.07; a*=.5; } return s; }
       void main(){
         vec3 c = texture2D(tex, vUv).rgb;
@@ -65,6 +72,21 @@ export async function createScene(q, renderer) {
         c = pow(c, vec3(0.92))*1.08; c = (c-0.5)*1.18+0.5;
         vec3 n = normalize(vN); float lam = clamp(dot(n, normalize(vec3(-0.4,0.85,0.3))),0.,1.);
         c *= (1.15 - lightK) + lightK*lam;
+        if (vAdd > 1.) {                                  // 足した山: 林→草地→赤茶の砂れき→雪(標高で)
+          float nz = fbm(vWP.xz*1.7), nz2 = fbm(vWP.xz*6.0);
+          vec3 forest = mix(vec3(0.13,0.22,0.11), vec3(0.20,0.30,0.14), nz2);
+          vec3 shrub = mix(vec3(0.30,0.31,0.20), vec3(0.38,0.36,0.24), nz2);
+          vec3 scoria = mix(vec3(0.33,0.25,0.22), vec3(0.42,0.33,0.29), nz2);
+          float e1 = vH + (nz-0.5)*260.;
+          vec3 mc = mix(forest, shrub, smoothstep(1500., 2100., e1)); mc = mix(mc, scoria, smoothstep(2250., 2650., e1));
+          float sl = snow + (nz-0.5)*380. + (nz2-0.5)*160.;
+          mc = mix(mc, vec3(0.93,0.95,0.98), smoothstep(sl-40., sl+40., vH));
+          float wM = smoothstep(700., 1700., e1) * smoothstep(12., 120., vAdd);   // 下のほうは持ち上がった街の写真のまま
+          if (noPhoto && vH - vAdd < 3.) { vec3 bed = mix(vec3(0.34,0.33,0.28), vec3(0.42,0.40,0.33), nz2);      // 海の底だった所は、かわいた砂の色
+            c = mix(c, bed * (0.45 + 0.7*lamM0(n)), smoothstep(-40., -20., vH)); }
+          float lamM = clamp(dot(n, normalize(vec3(-0.55,0.62,0.45))),0.,1.);
+          c = mix(c, mc * (0.30 + 0.95*lamM), wM);
+        }
         if (grade > 0.) c *= mix(vec3(1.), mix(vec3(0.88,0.93,1.04), vec3(1.07,1.0,0.88), lam), grade);   // 日なたは暖かく、かげは青く
         if (useShadow > 0.5) { vec4 ls = shadowMat*vec4(vWP,1.); vec3 sc = ls.xyz/ls.w*0.5+0.5; float sh=0.;
           for(int i=-1;i<=1;i++) for(int j=-1;j<=1;j++){ float d=texture2D(shadowMap, sc.xy+vec2(i,j)/4096.).r; sh += (sc.z-0.0004 > d) ? 1. : 0.; }
@@ -103,6 +125,7 @@ export async function createScene(q, renderer) {
       }`
   });
   const mesh = new THREE.Mesh(geo, mat); scene.add(mesh);
+  let outerUpd = null;
   if (meta.outer) {
     // まわりの広い地形(画面の端まで地面が続くように)。解像度は粗め、内側の上には描かない
     const ob = meta.outer.bbox, [lon0,lat0,lon1,lat1] = meta.bbox;
@@ -110,11 +133,16 @@ export async function createScene(q, renderer) {
     const oW = (ob[2]-ob[0])/(lon1-lon0)*sizeX, oH = (merc(ob[3])-merc(ob[1]))/dm*sizeZ;
     const cx = -sizeX/2 + ((ob[0]+ob[2])/2 - lon0)/(lon1-lon0)*sizeX, ztop = -sizeZ/2 + (merc(lat1)-merc(ob[3]))/dm*sizeZ;
     const od = new Float32Array(await loadBin('outer')); const ogw = meta.outer.gw, ogh = meta.outer.gh;
+    const addOut = ADD ? new Float32Array(await loadBin(ADD+'_outer')) : null;
     const og = new THREE.PlaneGeometry(oW, oH, ogw-1, ogh-1); og.rotateX(-Math.PI/2); og.translate(cx, -0.03, ztop + oH/2);
-    const opos = og.attributes.position, oh = new Float32Array(opos.count);
-    for (let i=0;i<opos.count;i++){ if (RECON && od[i] < -40) od[i] = 0.3; oh[i]=od[i]; const ox=opos.getX(i), oz=opos.getZ(i); const under = RECON && Math.abs(ox) < sizeX/2-0.4 && Math.abs(oz) < sizeZ/2-0.4;
-      opos.setY(i, yOf(od[i]) - (under ? 3 : 0.03)); }
-    og.setAttribute('hgt', new THREE.BufferAttribute(oh,1)); og.computeVertexNormals();
+    const opos = og.attributes.position, oh = new Float32Array(opos.count), oa = new Float32Array(opos.count);
+    const oUnder = new Uint8Array(opos.count);
+    for (let i=0;i<opos.count;i++){ if (RECON && od[i] < -40) od[i] = 0.3; const ox=opos.getX(i), oz=opos.getZ(i); const under = RECON && Math.abs(ox) < sizeX/2-0.4 && Math.abs(oz) < sizeZ/2-0.4; oUnder[i] = under ? 1 : 0;
+      const a = addOut ? addOut[i]*raise : 0; const hh = addOut ? comb(od[i], a) : od[i]; oh[i]=hh; oa[i]=a;
+      opos.setY(i, yOf(hh) - (under ? 3 : 0.03)); }
+    og.setAttribute('hgt', new THREE.BufferAttribute(oh,1)); og.setAttribute('addh', new THREE.BufferAttribute(oa,1)); og.computeVertexNormals();
+    outerUpd = (r) => { for (let i=0;i<opos.count;i++){ const a = addOut[i]*r; const hh = comb(od[i], a); oh[i]=hh; oa[i]=a; opos.setY(i, yOf(hh) - (oUnder[i] ? 3 : 0.03)); }
+      opos.needsUpdate = true; og.attributes.hgt.needsUpdate = true; og.attributes.addh.needsUpdate = true; og.computeVertexNormals(); };
     const otex = await new THREE.TextureLoader().loadAsync(SET+(q.get('otex')||'outer')+'.jpg'+(q.get('tv')?'?v='+q.get('tv'):'')); otex.colorSpace = THREE.SRGBColorSpace; otex.anisotropy = 8;
     const omat = new THREE.ShaderMaterial({ uniforms: Object.assign({}, mat.uniforms, { tex:{value:otex}, outerMode:{value:1} }),
       vertexShader: mat.vertexShader, fragmentShader: mat.fragmentShader, polygonOffset:true, polygonOffsetFactor:2, polygonOffsetUnits:2 });
@@ -313,7 +341,11 @@ export async function createScene(q, renderer) {
     const v = new THREE.Vector3(-sizeX/2+fx*sizeX, 0, -sizeZ/2+fz*sizeZ).project(cam);
     return [(v.x+1)/2*W, (1-v.y)/2*H];
   };
-  const frame = (lv, p, t, tm, wp, gr) => { if (bmat && gr!==undefined) bmat.uniforms.grow.value = gr; mat.uniforms.level.value = lv; mat.uniforms.wipe.value = (wp===undefined?-1:wp); mat.uniforms.time.value = tm||0; sky.position.copy(cam.position); cam.position.set(...p); cam.lookAt(new THREE.Vector3(...t)); draw(); };
+  const setRaise = (r) => { if (!addIn || r === undefined || Math.abs(r - raise) < 1e-5) return; raise = r;
+    for (let i=0;i<pos.count;i++){ const a = addIn[i]*r; const hh = comb(dem[i], a); hAttr[i]=hh; aAttr[i]=a; pos.setY(i, yOf(hh)); }
+    pos.needsUpdate = true; geo.attributes.hgt.needsUpdate = true; geo.attributes.addh.needsUpdate = true; geo.computeVertexNormals();
+    if (outerUpd) outerUpd(r); };
+  const frame = (lv, p, t, tm, wp, gr, rs, sn) => { setRaise(rs); if (sn !== undefined) mat.uniforms.snow.value = sn; if (bmat && gr!==undefined) bmat.uniforms.grow.value = gr; mat.uniforms.level.value = lv; mat.uniforms.wipe.value = (wp===undefined?-1:wp); mat.uniforms.time.value = tm||0; sky.position.copy(cam.position); cam.position.set(...p); cam.lookAt(new THREE.Vector3(...t)); draw(); };
   
   return { frame, project, cam };
 }

@@ -71,8 +71,8 @@ try {
       for (let f = 0; f < nf; f++) {
         const t = f / fps;
         const cam = keyAt(seg.cam, t);
-        const lv = keyAt(seg.level, t); const wp = keyAt(seg.wipe, t); const gr = keyAt(seg.grow, t);
-        sc.frame(lv === undefined ? -5 : lv, cam[0], cam[1], (seg.t0 || 0) + t, wp === undefined ? -1 : (wp < 0.01 ? -1 : wp), gr);
+        const lv = keyAt(seg.level, t); const wp = keyAt(seg.wipe, t); const gr = keyAt(seg.grow, t); const rs = keyAt(seg.raise, t); const sn = keyAt(seg.snow, t);
+        sc.frame(lv === undefined ? -5 : lv, cam[0], cam[1], (seg.t0 || 0) + t, wp === undefined ? -1 : (wp < 0.01 ? -1 : wp), gr, rs, sn);
         ctx.drawImage(glc, 0, 0, W, H);
         const vf = new VideoFrame(out, { timestamp: Math.round(n * 1e6 / fps), duration: Math.round(1e6 / fps) });
         enc.encode(vf, { keyFrame: n % (fps * 2) === 0 }); vf.close();
